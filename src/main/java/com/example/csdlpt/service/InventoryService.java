@@ -116,8 +116,9 @@ public class InventoryService {
 
     public InventoryResponse addStock(InventoryRequest request) {
         SiteCode localSiteCode = SiteContextHolder.getCurrentSite();
-        SiteCode targetSiteCode = resolveTargetSite(request);
-        log.info("Thực thi addStock từ Local Site: {} tới Target Site: {}", localSiteCode, targetSiteCode);
+        validateInventoryRequest(request);
+        SiteCode targetSiteCode = resolveWarehouseOwnerSite(request.getWarehouseId(), localSiteCode);
+        log.info("Thực thi addStock từ Local Site: {} tới site sở hữu kho: {}", localSiteCode, targetSiteCode);
 
         ProductBasic product = siteRoutingService.findProductBySite(request.getProductId(), targetSiteCode);
         Warehouse warehouse = siteRoutingService.findWarehouseBySite(request.getWarehouseId(), targetSiteCode);
@@ -139,8 +140,9 @@ public class InventoryService {
 
     public InventoryResponse reduceStock(InventoryRequest request) {
         SiteCode localSiteCode = SiteContextHolder.getCurrentSite();
-        SiteCode targetSiteCode = resolveTargetSite(request);
-        log.info("Thực thi reduceStock từ Local Site: {} tới Target Site: {}", localSiteCode, targetSiteCode);
+        validateInventoryRequest(request);
+        SiteCode targetSiteCode = resolveWarehouseOwnerSite(request.getWarehouseId(), localSiteCode);
+        log.info("Thực thi reduceStock từ Local Site: {} tới site sở hữu kho: {}", localSiteCode, targetSiteCode);
 
         Warehouse warehouse = siteRoutingService.findWarehouseBySite(request.getWarehouseId(), targetSiteCode);
         ProductBasic product = siteRoutingService.findProductBySite(request.getProductId(), targetSiteCode);
@@ -160,15 +162,28 @@ public class InventoryService {
         };
     }
 
-    private SiteCode resolveTargetSite(InventoryRequest request) {
+    private void validateInventoryRequest(InventoryRequest request) {
         if (request.getProductId() == null || request.getWarehouseId() == null
                 || request.getQuantity() == null || request.getQuantity() <= 0) {
             throw new AppException(ErrorCode.INVALID_KEY, "Thông tin tồn kho không hợp lệ");
         }
+    }
 
-        return request.getTargetSite() != null
-                ? request.getTargetSite()
-                : SiteContextHolder.getCurrentSite();
+    private SiteCode resolveWarehouseOwnerSite(Integer warehouseId, SiteCode preferredMetadataSite) {
+        SiteCode metadataSite = preferredMetadataSite == null ? SiteCode.HN : preferredMetadataSite;
+        Warehouse warehouseMetadata = siteRoutingService.findWarehouseBySite(warehouseId, metadataSite);
+        if (warehouseMetadata.getSite() == null || warehouseMetadata.getSite().getId() == null) {
+            throw new AppException(ErrorCode.INVALID_KEY,
+                    "Kho không có thông tin site sở hữu nên không thể định tuyến cập nhật tồn kho");
+        }
+
+        return switch (warehouseMetadata.getSite().getId()) {
+            case 2 -> SiteCode.DN;
+            case 3 -> SiteCode.HCM;
+            case 1 -> SiteCode.HN;
+            default -> throw new AppException(ErrorCode.INVALID_KEY,
+                    "siteId sở hữu kho không hợp lệ: " + warehouseMetadata.getSite().getId());
+        };
     }
 
     private Integer getSafeStock(Integer productId, SiteCode siteCode) {
