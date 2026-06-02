@@ -49,6 +49,8 @@ import lombok.extern.slf4j.Slf4j;
 public class OrderService {
 
     private static final int MAX_REALLOCATION_ATTEMPTS = 2;
+    private static final int COMMIT_RETRY_ATTEMPTS = 3;
+    private static final long COMMIT_RETRY_DELAY_MS = 150L;
     private static final String GLOBAL_STOCK_NOT_ENOUGH_MESSAGE =
             "Không đủ tồn kho trên toàn hệ thống để đáp ứng đơn hàng. Vui lòng giảm số lượng hoặc chọn sản phẩm khác.";
     private static final String STOCK_CHANGED_DURING_PROCESSING_MESSAGE =
@@ -159,8 +161,7 @@ public class OrderService {
         Long orderId = generateOrderId();
         String transactionId = "ORDER-" + orderId;
 
-        List<OrderAllocation> allocations = allocateStock(items, localSiteCode);
-        String participants = toParticipants(allocations);
+        String participants = toRequestedParticipants(items);
 
         // Coordinator log: bắt đầu pha 1 của 2PC và ghi danh sách participant dự kiến.
         saveTransactionLog(localSiteCode, transactionId, TransactionStatus.PREPARED, participants);
@@ -168,21 +169,31 @@ public class OrderService {
                 transactionId, attempt, maxAttempts, participants);
 
         List<OrderAllocation> preparedAllocations = new ArrayList<>();
-        // Order giữ PENDING cho tới khi mọi participant áp dụng Global COMMIT thành công.
-        Order order = buildOrder(orderId, customer, OrderStatus.PENDING);
-        List<OrderDetail> details = buildOrderDetails(orderId, order, allocations, productsById);
 
         try {
-            // Phase 1: gửi PREPARE tới từng participant. Chỉ participant đã Vote YES mới được abort nếu lỗi.
-            prepareParticipants(transactionId, allocations, preparedAllocations, request.getSimulateVoteNoSite());
+            // Phase 1: vừa khóa inventory vừa reserve thật. Allocation chỉ được tạo sau khi PREPARE thành công.
+            prepareAndAllocateStock(transactionId, items, localSiteCode, preparedAllocations,
+                    request.getSimulateVoteNoSite());
+            participants = toParticipants(preparedAllocations);
+
+            // Order giữ PENDING cho tới khi mọi participant áp dụng Global COMMIT thành công.
+            Order order = buildOrder(orderId, customer, OrderStatus.PENDING);
+            List<OrderDetail> details = buildOrderDetails(orderId, order, preparedAllocations, productsById);
             createOrder(localSiteCode, order, details);
         } catch (RuntimeException ex) {
-            saveTransactionLog(localSiteCode, transactionId, TransactionStatus.ABORTED, participants);
+            String preparedParticipants = preparedAllocations.isEmpty() ? participants : toParticipants(preparedAllocations);
+            saveTransactionLog(localSiteCode, transactionId, TransactionStatus.ABORTED, preparedParticipants);
             abortParticipants(transactionId, preparedAllocations);
+            if (ex instanceof StockAllocationException stockAllocationException) {
+                throw stockAllocationException;
+            }
             AppException abortException = toAbortException(transactionId, preparedAllocations, ex);
             log.error("2PC: coordinator quyết định ABORT, transactionId={}, attempt={}/{}, lý do={}",
                     transactionId, attempt, maxAttempts, abortException.getMessage(), ex);
             if (abortException.getErrorCode() == ErrorCode.INSUFFICIENT_STOCK) {
+                if (GLOBAL_STOCK_NOT_ENOUGH_MESSAGE.equals(abortException.getMessage())) {
+                    throw new StockAllocationException(safeMessage(abortException));
+                }
                 throw new StockChangedDuringPrepareException(abortException);
             }
             throw abortException;
@@ -203,7 +214,7 @@ public class OrderService {
         }
 
         return toResponse(orderId, transactionId, localSiteCode, OrderStatus.PENDING,
-                TransactionStatus.COMMITTED, allocations);
+                TransactionStatus.COMMITTED, preparedAllocations);
     }
 
     private boolean shouldRetryWithReallocation(
@@ -278,15 +289,25 @@ public class OrderService {
         return productsById;
     }
 
-    private List<OrderAllocation> allocateStock(List<OrderItem> items, SiteCode localSiteCode) {
-        List<OrderAllocation> allocations = new ArrayList<>();
+    private void prepareAndAllocateStock(
+            String transactionId,
+            List<OrderItem> items,
+            SiteCode localSiteCode,
+            List<OrderAllocation> preparedAllocations,
+            SiteCode simulateVoteNoSite) {
         for (OrderItem item : items) {
-            allocations.addAll(allocateStock(item.productId(), item.quantity(), localSiteCode));
+            prepareAndAllocateStock(transactionId, item.productId(), item.quantity(), localSiteCode,
+                    preparedAllocations, simulateVoteNoSite);
         }
-        return allocations;
     }
 
-    private List<OrderAllocation> allocateStock(Integer productId, Integer requestedQuantity, SiteCode localSiteCode) {
+    private void prepareAndAllocateStock(
+            String transactionId,
+            Integer productId,
+            Integer requestedQuantity,
+            SiteCode localSiteCode,
+            List<OrderAllocation> preparedAllocations,
+            SiteCode simulateVoteNoSite) {
         List<SiteCode> siteOrder = new ArrayList<>();
         siteOrder.add(localSiteCode);
         for (SiteCode siteCode : SiteCode.values()) {
@@ -296,10 +317,9 @@ public class OrderService {
         }
 
         int remaining = requestedQuantity;
-        List<OrderAllocation> allocations = new ArrayList<>();
         List<SiteCode> unavailableSites = new ArrayList<>();
 
-        // Ưu tiên kho ở site local, sau đó mới lấy bù từ các site khác để giảm chi phí phân tán.
+        // Ưu tiên kho ở site local. Mỗi allocation chỉ được tạo sau khi participant đã lock và reserve thật.
         for (SiteCode siteCode : siteOrder) {
             if (remaining == 0) {
                 break;
@@ -308,7 +328,6 @@ public class OrderService {
             List<Inventory> inventories;
             try {
                 inventories = siteRoutingService.findInventoryByProductAndSite(productId, siteCode).stream()
-                        .filter(inventory -> inventory.getQuantity() != null && inventory.getQuantity() > 0)
                         .sorted(Comparator.comparing(inventory -> inventory.getId().getWarehouseId()))
                         .toList();
             } catch (RuntimeException ex) {
@@ -323,13 +342,34 @@ public class OrderService {
                     break;
                 }
 
-                int allocatedQuantity = Math.min(remaining, inventory.getQuantity());
-                allocations.add(new OrderAllocation(
+                InventoryId inventoryId = InventoryId.builder()
+                        .warehouseId(inventory.getId().getWarehouseId())
+                        .productId(productId)
+                        .build();
+
+                if (siteCode == simulateVoteNoSite) {
+                    String message = "Mô phỏng Vote NO tại site " + siteCode
+                            + " trong pha PREPARE của 2PC: transactionId=" + transactionId
+                            + ", sản phẩm id=" + productId
+                            + ", kho id=" + inventoryId.getWarehouseId()
+                            + ", số lượng còn cần giữ=" + remaining
+                            + ". Coordinator sẽ ghi ABORT và hoàn tác các participant đã PREPARED.";
+                    voteNo(transactionId, new OrderAllocation(siteCode, inventoryId.getWarehouseId(), productId, remaining),
+                            inventoryId, message);
+                    throw new AppException(ErrorCode.SITE_CONNECTION_ERROR, message);
+                }
+
+                int reservedQuantity = tryPrepareReservation(transactionId, siteCode, inventoryId, remaining);
+                if (reservedQuantity <= 0) {
+                    continue;
+                }
+
+                preparedAllocations.add(new OrderAllocation(
                         siteCode,
-                        inventory.getId().getWarehouseId(),
+                        inventoryId.getWarehouseId(),
                         productId,
-                        allocatedQuantity));
-                remaining -= allocatedQuantity;
+                        reservedQuantity));
+                remaining -= reservedQuantity;
             }
         }
 
@@ -349,62 +389,70 @@ public class OrderService {
                                 + ". Giao dịch 2PC chưa được tạo nên không có participant cần ABORT.",
                         userMessage);
             }
-            throw new StockAllocationException(
-                    "Không đủ tồn kho khả dụng để tạo đơn hàng: sản phẩm id=" + productId
-                            + ", số lượng cần=" + requestedQuantity
-                            + ", số lượng có thể phân bổ=" + availableQuantity
-                            + ", còn thiếu=" + remaining
-                            + ". Giao dịch 2PC chưa được tạo nên không có participant cần ABORT.");
+            throw new AppException(ErrorCode.INSUFFICIENT_STOCK, GLOBAL_STOCK_NOT_ENOUGH_MESSAGE);
         }
-
-        return allocations;
     }
 
-    private void prepareParticipants(
+    private int tryPrepareReservation(
             String transactionId,
-            List<OrderAllocation> allocations,
-            List<OrderAllocation> preparedAllocations,
-            SiteCode simulateVoteNoSite) {
-        for (OrderAllocation allocation : allocations) {
-            InventoryId inventoryId = toInventoryId(allocation);
-
-            // simulateVoteNoSite chỉ phục vụ demo nhánh ABORT của 2PC, không phải logic nghiệp vụ thật.
-            if (allocation.siteCode() == simulateVoteNoSite) {
-                String message = "Mô phỏng Vote NO tại site " + allocation.siteCode()
-                        + " trong pha PREPARE của 2PC: transactionId=" + transactionId
-                        + ", sản phẩm id=" + allocation.productId()
-                        + ", kho id=" + allocation.warehouseId()
-                        + ", số lượng cần giữ=" + allocation.quantity()
-                        + ". Coordinator sẽ ghi ABORT và hoàn tác các participant đã PREPARED.";
-                voteNo(transactionId, allocation, inventoryId, message);
-                throw new AppException(ErrorCode.SITE_CONNECTION_ERROR, message);
-            }
-
-            switch (allocation.siteCode()) {
-                case DN -> inventoryTransactionService.prepareReservationAtDanang(
-                        transactionId, inventoryId, allocation.quantity());
-                case HCM -> inventoryTransactionService.prepareReservationAtHcm(
-                        transactionId, inventoryId, allocation.quantity());
-                default -> inventoryTransactionService.prepareReservationAtHanoi(
-                        transactionId, inventoryId, allocation.quantity());
-            }
-
-            preparedAllocations.add(allocation);
-        }
+            SiteCode siteCode,
+            InventoryId inventoryId,
+            Integer maxQuantity) {
+        return switch (siteCode) {
+            case DN -> inventoryTransactionService.tryPrepareReservationAtDanang(
+                    transactionId, inventoryId, maxQuantity);
+            case HCM -> inventoryTransactionService.tryPrepareReservationAtHcm(
+                    transactionId, inventoryId, maxQuantity);
+            default -> inventoryTransactionService.tryPrepareReservationAtHanoi(
+                    transactionId, inventoryId, maxQuantity);
+        };
     }
 
     private void commitParticipants(String transactionId, List<OrderAllocation> preparedAllocations) {
         for (OrderAllocation allocation : preparedAllocations) {
-            InventoryId inventoryId = toInventoryId(allocation);
+            commitParticipantWithRetry(transactionId, allocation);
+        }
+    }
 
-            switch (allocation.siteCode()) {
-                case DN -> inventoryTransactionService.commitReservationAtDanang(
-                        transactionId, inventoryId, allocation.quantity());
-                case HCM -> inventoryTransactionService.commitReservationAtHcm(
-                        transactionId, inventoryId, allocation.quantity());
-                default -> inventoryTransactionService.commitReservationAtHanoi(
-                        transactionId, inventoryId, allocation.quantity());
+    private void commitParticipantWithRetry(String transactionId, OrderAllocation allocation) {
+        RuntimeException lastError = null;
+        for (int attempt = 1; attempt <= COMMIT_RETRY_ATTEMPTS; attempt++) {
+            try {
+                commitParticipant(transactionId, allocation);
+                return;
+            } catch (RuntimeException ex) {
+                lastError = ex;
+                log.warn("2PC COMMIT participant thất bại, sẽ thử lại {}/{}: transactionId={}, allocation={}, lý do={}",
+                        attempt, COMMIT_RETRY_ATTEMPTS, transactionId, allocation, safeMessage(ex));
+                sleepBeforeRetry(attempt);
             }
+        }
+        throw lastError;
+    }
+
+    private void commitParticipant(String transactionId, OrderAllocation allocation) {
+        InventoryId inventoryId = toInventoryId(allocation);
+
+        switch (allocation.siteCode()) {
+            case DN -> inventoryTransactionService.commitReservationAtDanang(
+                    transactionId, inventoryId, allocation.quantity());
+            case HCM -> inventoryTransactionService.commitReservationAtHcm(
+                    transactionId, inventoryId, allocation.quantity());
+            default -> inventoryTransactionService.commitReservationAtHanoi(
+                    transactionId, inventoryId, allocation.quantity());
+        }
+    }
+
+    private void sleepBeforeRetry(int attempt) {
+        if (attempt >= COMMIT_RETRY_ATTEMPTS) {
+            return;
+        }
+        try {
+            Thread.sleep(COMMIT_RETRY_DELAY_MS);
+        } catch (InterruptedException interruptedException) {
+            Thread.currentThread().interrupt();
+            throw new AppException(ErrorCode.SITE_CONNECTION_ERROR,
+                    "Luồng xử lý bị ngắt khi đang retry COMMIT participant trong giao dịch 2PC.");
         }
     }
 
@@ -664,6 +712,13 @@ public class OrderService {
                         + ":warehouse=" + allocation.warehouseId()
                         + ":product=" + allocation.productId()
                         + ":quantity=" + allocation.quantity())
+                .collect(Collectors.joining(","));
+    }
+
+    private String toRequestedParticipants(List<OrderItem> items) {
+        return items.stream()
+                .map(item -> "REQUEST:product=" + item.productId()
+                        + ":quantity=" + item.quantity())
                 .collect(Collectors.joining(","));
     }
 

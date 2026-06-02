@@ -17,4 +17,5 @@ public interface InventoryLockingRepository extends JpaRepository<Inventory, Inv
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Inventory i where i.id = :id")
     Optional<Inventory> findByIdForUpdate(@Param("id") InventoryId id);
+
 }
