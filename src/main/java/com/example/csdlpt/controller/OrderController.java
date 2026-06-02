@@ -49,15 +49,17 @@ public class OrderController {
 
     @GetMapping
     public ApiResponse<List<OrderResponse>> getAllOrders(
-            @RequestParam(required = false) String status) {
-        return ApiResponse.ok(orderService.getAllOrders(status));
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long customerId) {
+        return ApiResponse.ok(orderService.getAllOrders(status, customerId));
     }
 
     @GetMapping("/site/{siteCode}")
     public ApiResponse<List<OrderResponse>> getOrdersBySite(
             @PathVariable String siteCode,
-            @RequestParam(required = false) String status) {
-        return ApiResponse.ok(orderService.getAllOrdersBySite(siteCode, status));
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long customerId) {
+        return ApiResponse.ok(orderService.getAllOrdersBySite(siteCode, status, customerId));
     }
 
     @PutMapping("/{id}/status")

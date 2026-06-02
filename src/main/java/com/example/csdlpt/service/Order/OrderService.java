@@ -75,14 +75,14 @@ public class OrderService {
         return toOrderResponse(found.order(), found.siteCode(), true);
     }
 
-    public List<OrderResponse> getAllOrders(String status) {
+    public List<OrderResponse> getAllOrders(String status, Long customerId) {
         OrderStatus resolvedStatus = resolveOrderStatusFilter(status);
         return List.of(
-                        findOrdersBySite(SiteCode.HN, resolvedStatus).stream()
+                        findOrdersBySite(SiteCode.HN, resolvedStatus, customerId).stream()
                                 .map(order -> toOrderResponse(order, SiteCode.HN, false)).toList(),
-                        findOrdersBySite(SiteCode.DN, resolvedStatus).stream()
+                        findOrdersBySite(SiteCode.DN, resolvedStatus, customerId).stream()
                                 .map(order -> toOrderResponse(order, SiteCode.DN, false)).toList(),
-                        findOrdersBySite(SiteCode.HCM, resolvedStatus).stream()
+                        findOrdersBySite(SiteCode.HCM, resolvedStatus, customerId).stream()
                                 .map(order -> toOrderResponse(order, SiteCode.HCM, false)).toList())
                 .stream()
                 .flatMap(List::stream)
@@ -91,10 +91,10 @@ public class OrderService {
                 .toList();
     }
 
-    public List<OrderResponse> getAllOrdersBySite(String siteCode, String status) {
+    public List<OrderResponse> getAllOrdersBySite(String siteCode, String status, Long customerId) {
         SiteCode resolvedSite = resolveSiteCode(siteCode);
         OrderStatus resolvedStatus = resolveOrderStatusFilter(status);
-        return findOrdersBySite(resolvedSite, resolvedStatus).stream()
+        return findOrdersBySite(resolvedSite, resolvedStatus, customerId).stream()
                 .map(order -> toOrderResponse(order, resolvedSite, false))
                 .sorted(Comparator.comparing(OrderResponse::getOrderDate,
                         Comparator.nullsLast(Comparator.reverseOrder())))
@@ -521,7 +521,21 @@ public class OrderService {
         };
     }
 
-    private List<Order> findOrdersBySite(SiteCode siteCode, OrderStatus status) {
+    private List<Order> findOrdersBySite(SiteCode siteCode, OrderStatus status, Long customerId) {
+        if (customerId != null && status != null) {
+            return switch (siteCode) {
+                case DN -> orderPersistenceService.findOrdersByCustomerAndStatusAtDanang(customerId, status);
+                case HCM -> orderPersistenceService.findOrdersByCustomerAndStatusAtHcm(customerId, status);
+                default -> orderPersistenceService.findOrdersByCustomerAndStatusAtHanoi(customerId, status);
+            };
+        }
+        if (customerId != null) {
+            return switch (siteCode) {
+                case DN -> orderPersistenceService.findOrdersByCustomerAtDanang(customerId);
+                case HCM -> orderPersistenceService.findOrdersByCustomerAtHcm(customerId);
+                default -> orderPersistenceService.findOrdersByCustomerAtHanoi(customerId);
+            };
+        }
         if (status == null) {
             return findAllOrdersBySite(siteCode);
         }
