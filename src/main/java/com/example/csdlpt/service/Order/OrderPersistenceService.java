@@ -123,6 +123,14 @@ public class OrderPersistenceService {
         return hanoiOrderRepository.findByStatus(status);
     }
 
+    public List<Order> findOrdersByCustomerAtHanoi(Long customerId) {
+        return hanoiOrderRepository.findByCustomer_Id(customerId);
+    }
+
+    public List<Order> findOrdersByCustomerAndStatusAtHanoi(Long customerId, OrderStatus status) {
+        return hanoiOrderRepository.findByCustomer_IdAndStatus(customerId, status);
+    }
+
     public List<Order> findAllOrdersAtDanang() {
         return danangOrderRepository.findAll();
     }
@@ -131,12 +139,28 @@ public class OrderPersistenceService {
         return danangOrderRepository.findByStatus(status);
     }
 
+    public List<Order> findOrdersByCustomerAtDanang(Long customerId) {
+        return danangOrderRepository.findByCustomer_Id(customerId);
+    }
+
+    public List<Order> findOrdersByCustomerAndStatusAtDanang(Long customerId, OrderStatus status) {
+        return danangOrderRepository.findByCustomer_IdAndStatus(customerId, status);
+    }
+
     public List<Order> findAllOrdersAtHcm() {
         return hcmOrderRepository.findAll();
     }
 
     public List<Order> findOrdersByStatusAtHcm(OrderStatus status) {
         return hcmOrderRepository.findByStatus(status);
+    }
+
+    public List<Order> findOrdersByCustomerAtHcm(Long customerId) {
+        return hcmOrderRepository.findByCustomer_Id(customerId);
+    }
+
+    public List<Order> findOrdersByCustomerAndStatusAtHcm(Long customerId, OrderStatus status) {
+        return hcmOrderRepository.findByCustomer_IdAndStatus(customerId, status);
     }
 
     public List<OrderDetail> findOrderDetailsAtHanoi(Long orderId) {
