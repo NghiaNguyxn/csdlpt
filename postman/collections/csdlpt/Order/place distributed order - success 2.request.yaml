@@ -1,0 +1,24 @@
+$kind: http-request
+name: place distributed order - success 2
+url: "{{baseUrl}}/orders/distributed"
+method: POST
+headers:
+  Content-Type: application/json
+  User-Email: hn04@example.com
+body:
+  type: json
+  content: |-
+    {
+      "customerId": 4,
+      "items": [
+        {
+          "productId": 1,
+          "quantity": 80
+        },
+        {
+          "productId": 2,
+          "quantity": 30
+        }
+      ]
+    }
+order: 6811

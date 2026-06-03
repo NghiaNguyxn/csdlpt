@@ -1,0 +1,7 @@
+$kind: http-request
+name: get top selling
+url: "{{baseUrl}}/reports/top-selling?limit=10"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 8005

@@ -1,0 +1,5 @@
+name: baseUrl
+values:
+  - key: baseUrl
+    value: 'http://localhost'
+    enabled: true

@@ -1,0 +1,16 @@
+$kind: http-request
+name: reduce stock
+url: "{{baseUrl}}/inventories/reduce"
+method: POST
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "productId": 1,
+      "warehouseId": 6,
+      "quantity": 10
+    }
+order: 3795789218991602

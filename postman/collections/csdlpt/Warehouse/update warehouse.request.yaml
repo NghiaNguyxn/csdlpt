@@ -1,0 +1,19 @@
+$kind: http-request
+name: update warehouse
+url: "{{baseUrl}}/warehouses/{{warehouseId}}"
+method: PUT
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "code": "WH-HN-01",
+      "name": "Kho Hoan Kiem",
+      "location": "Ha Noi",
+      "region": "North",
+      "siteCode": "HN",
+      "siteId": 1
+    }
+order: 6003

@@ -1,0 +1,20 @@
+$kind: http-request
+name: create product
+method: POST
+url: "{{baseUrl}}/products"
+order: 1778521313020
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: User-Email
+    value: bt@gmail.com
+    disabled: true
+body:
+  type: json
+  content: |-
+    {
+      "name": "Sample Product 1",
+      "price": 100000,
+      "categoryId": 1,
+      "description": "Sample product description"
+    }

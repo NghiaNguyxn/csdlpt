@@ -1,0 +1,19 @@
+$kind: http-request
+name: create warehouse
+url: "{{baseUrl}}/warehouses"
+method: POST
+headers:
+  Content-Type: application/json
+  User-Email: bt@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "code": "WH-HN-02",
+      "name": "Kho Cau Giay",
+      "location": "Ha Noi",
+      "region": "North",
+      "siteCode": "HN",
+      "siteId": 1
+    }
+order: 6002

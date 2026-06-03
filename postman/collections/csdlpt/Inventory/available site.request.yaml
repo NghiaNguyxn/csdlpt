@@ -1,0 +1,10 @@
+$kind: http-request
+name: available site
+url: "{{baseUrl}}/inventories/available?productId=1&quantity=20"
+method: GET
+headers:
+  User-Email: bt@gmail.com
+queryParams:
+  productId: "1"
+  quantity: "20"
+order: 3414410061701787

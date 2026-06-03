@@ -1,0 +1,25 @@
+$kind: http-request
+name: place distributed order - abort DN
+method: POST
+url: "{{baseUrl}}/orders/distributed"
+order: 9000
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "customerId": 1,
+      "items": [
+        {
+          "productId": 1,
+          "quantity": 80
+        },
+        {
+          "productId": 2,
+          "quantity": 30
+        }
+      ],
+      "simulateVoteNoSite": "DN"
+    }

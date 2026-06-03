@@ -1,0 +1,20 @@
+$kind: http-request
+name: update product
+url: "{{baseUrl}}/products/{{productId}}"
+method: PUT
+headers:
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: "{\r
+
+    \  \"name\": \"Updated Sample Product 1\",\r
+
+    \  \"price\": 200000,\r
+
+    \  \"categoryId\": 2,\r
+
+    \  \"description\": \"Sample product description (update)\"\r
+
+    }"
+order: 4383582492708426

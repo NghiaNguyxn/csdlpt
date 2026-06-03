@@ -1,0 +1,16 @@
+$kind: http-request
+name: update customer identity
+url: "{{baseUrl}}/customer-identities/{{customerId}}"
+method: PUT
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "email": "ana@gmail.com",
+      "password": "123456",
+      "mainSiteId": 1
+    }
+order: 7102

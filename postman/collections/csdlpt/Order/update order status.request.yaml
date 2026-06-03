@@ -1,0 +1,14 @@
+$kind: http-request
+name: update order status
+url: "{{baseUrl}}/orders/{{orderId}}/status"
+method: PUT
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "status": "COMPLETED"
+    }
+order: 5000

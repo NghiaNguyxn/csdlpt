@@ -1,0 +1,22 @@
+$kind: http-request
+name: create customer
+url: "{{baseUrl}}/customers"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: ""
+    value: ""
+    disabled: true
+body:
+  type: json
+  content: |-
+    {
+      "email": "test2.customer@gmail.com",
+      "password": "123456",
+      "mainSiteId": 2,
+      "name": "New Customer 2",
+      "phone": "0900000000",
+      "address": "Da Nang"
+    }
+order: 7003

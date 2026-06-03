@@ -1,0 +1,7 @@
+$kind: http-request
+name: q5 orders multi site
+url: "{{baseUrl}}/distributed-queries/q5/orders/multi-site"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 9002

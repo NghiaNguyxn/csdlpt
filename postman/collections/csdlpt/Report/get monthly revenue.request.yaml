@@ -1,0 +1,7 @@
+$kind: http-request
+name: get monthly revenue
+url: "{{baseUrl}}/reports/revenue/monthly?year=2026"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 8001

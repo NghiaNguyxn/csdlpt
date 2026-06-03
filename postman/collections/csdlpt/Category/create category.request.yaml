@@ -1,0 +1,17 @@
+$kind: http-request
+name: create category
+url: "{{baseUrl}}/categories"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: User-Email
+    value: ana@gmail.com
+    disabled: true
+body:
+  type: json
+  content: |-
+    {
+      "name": "Accessory"
+    }
+order: 5002

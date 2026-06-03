@@ -1,0 +1,20 @@
+$kind: http-request
+name: place local order
+url: "{{baseUrl}}/orders/local"
+method: POST
+headers:
+  Content-Type: application/json
+  User-Email: bt@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "customerId": 1,
+      "items": [
+        {
+          "productId": 1,
+          "quantity": 41
+        }
+      ]
+    }
+order: 1000

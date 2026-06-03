@@ -1,0 +1,7 @@
+$kind: http-request
+name: get revenue by warehouse
+url: "{{baseUrl}}/reports/revenue/warehouse?year=2026"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 8003

@@ -1,0 +1,7 @@
+$kind: http-request
+name: delete customer
+url: "{{baseUrl}}/customers/{{customerId}}"
+method: DELETE
+headers:
+  User-Email: ana@gmail.com
+order: 7005

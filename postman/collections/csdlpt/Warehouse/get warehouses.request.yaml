@@ -1,0 +1,7 @@
+$kind: http-request
+name: get warehouses
+url: "{{baseUrl}}/warehouses"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 6001

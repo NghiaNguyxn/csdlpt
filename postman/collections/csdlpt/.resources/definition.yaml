@@ -1,0 +1,10 @@
+$kind: collection
+name: csdlpt
+variables:
+  baseUrl: http://localhost:8080/api
+  productId: "1"
+  categoryId: "1"
+  customerId: "1"
+  warehouseId: "1"
+  siteId: "1"
+  orderId: "1"

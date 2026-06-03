@@ -1,0 +1,7 @@
+$kind: http-request
+name: delete warehouse
+url: "{{baseUrl}}/warehouses/{{warehouseId}}"
+method: DELETE
+headers:
+  User-Email: ana@gmail.com
+order: 6004
