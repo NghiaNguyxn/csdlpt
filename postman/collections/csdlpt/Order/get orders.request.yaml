@@ -1,0 +1,13 @@
+$kind: http-request
+name: get orders
+url: "{{baseUrl}}/orders?status=PENDING"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+queryParams:
+  - key: status
+    value: PENDING
+  - key: customerId
+    value: "1"
+    disabled: true
+order: 2000

@@ -1,0 +1,7 @@
+$kind: http-request
+name: q5 orders multi warehouse
+url: "{{baseUrl}}/distributed-queries/q5/orders/multi-warehouse"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 9001

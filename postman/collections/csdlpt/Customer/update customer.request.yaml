@@ -1,0 +1,19 @@
+$kind: http-request
+name: update customer
+url: "{{baseUrl}}/customers/{{customerId}}"
+method: PUT
+headers:
+  Content-Type: application/json
+  User-Email: ana@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "email": "test2.customer@gmail.com",
+      "password": "12345678",
+      "mainSiteId": 1,
+      "name": "Customer 2 Update Test",
+      "phone": "0900000000",
+      "address": "Ha Noi"
+    }
+order: 7004

@@ -1,0 +1,11 @@
+$kind: http-request
+name: benchmark global stock centralized vs distributed
+url: "{{baseUrl}}/benchmarks/global-stock?productId={{productId}}&iterations=100&warmup=10"
+method: GET
+headers:
+  User-Email: bt@gmail.com
+queryParams:
+  productId: "{{productId}}"
+  iterations: "100"
+  warmup: "10"
+order: 4405216418791425

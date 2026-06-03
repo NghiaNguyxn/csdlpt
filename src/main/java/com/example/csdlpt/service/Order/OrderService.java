@@ -48,14 +48,10 @@ import lombok.extern.slf4j.Slf4j;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class OrderService {
 
-    private static final int MAX_REALLOCATION_ATTEMPTS = 2;
     private static final int COMMIT_RETRY_ATTEMPTS = 3;
     private static final long COMMIT_RETRY_DELAY_MS = 150L;
     private static final String GLOBAL_STOCK_NOT_ENOUGH_MESSAGE =
             "Không đủ tồn kho trên toàn hệ thống để đáp ứng đơn hàng. Vui lòng giảm số lượng hoặc chọn sản phẩm khác.";
-    private static final String STOCK_CHANGED_DURING_PROCESSING_MESSAGE =
-            "Đơn hàng chưa thể hoàn tất vì tồn kho đã thay đổi trong lúc xử lý. "
-                    + "Hệ thống đã thử phân bổ lại nhưng chưa giữ được đủ hàng. Vui lòng thử lại.";
 
     SiteRoutingService siteRoutingService;
     InventoryTransactionService inventoryTransactionService;
@@ -118,36 +114,16 @@ public class OrderService {
 
     public DistributedOrderResponse placeDistributedOrder(DistributedOrderRequest request) {
         List<OrderItem> items = normalizeItems(request);
-
-        SiteCode localSiteCode = SiteContextHolder.getCurrentSite();
+        SiteCode localSiteCode = currentSite();
         CustomerIdentity customer = siteRoutingService.findCustomerBySite(request.getCustomerId(), localSiteCode);
         Map<Integer, ProductBasic> productsById = loadProducts(items, localSiteCode);
 
-        int maxAttempts = request.getSimulateVoteNoSite() == null ? MAX_REALLOCATION_ATTEMPTS : 1;
-        AppException lastAbortException = null;
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-                return placeDistributedOrderAttempt(request, items, localSiteCode, customer, productsById,
-                        attempt, maxAttempts);
-            } catch (StockAllocationException ex) {
-                log.warn("Không đủ tồn kho toàn hệ thống ở bước phân bổ. Lý do kỹ thuật: {}", safeMessage(ex));
-                throw new AppException(ErrorCode.INSUFFICIENT_STOCK, ex.userMessage());
-            } catch (StockChangedDuringPrepareException ex) {
-                AppException userException = new AppException(ErrorCode.INSUFFICIENT_STOCK,
-                        STOCK_CHANGED_DURING_PROCESSING_MESSAGE);
-                if (!shouldRetryWithReallocation(request, attempt, maxAttempts)) {
-                    throw userException;
-                }
-
-                lastAbortException = userException;
-                log.warn("Đơn hàng bị tranh chấp tồn kho ở attempt {}/{}. Hệ thống sẽ đọc lại tồn kho và phân bổ lại. Lý do: {}",
-                        attempt, maxAttempts, safeMessage(ex));
-            } catch (AppException ex) {
-                throw ex;
-            }
+        try {
+            return placeDistributedOrderAttempt(request, items, localSiteCode, customer, productsById);
+        } catch (StockAllocationException ex) {
+            log.warn("Không đủ tồn kho toàn hệ thống để tạo đơn hàng. Lý do kỹ thuật: {}", safeMessage(ex));
+            throw new AppException(ErrorCode.INSUFFICIENT_STOCK, ex.userMessage());
         }
-
-        throw lastAbortException;
     }
 
     private DistributedOrderResponse placeDistributedOrderAttempt(
@@ -155,47 +131,37 @@ public class OrderService {
             List<OrderItem> items,
             SiteCode localSiteCode,
             CustomerIdentity customer,
-            Map<Integer, ProductBasic> productsById,
-            int attempt,
-            int maxAttempts) {
+            Map<Integer, ProductBasic> productsById) {
         Long orderId = generateOrderId();
         String transactionId = "ORDER-" + orderId;
-
         String participants = toRequestedParticipants(items);
-
-        // Coordinator log: bắt đầu pha 1 của 2PC và ghi danh sách participant dự kiến.
-        saveTransactionLog(localSiteCode, transactionId, TransactionStatus.PREPARED, participants);
-        log.info("2PC: coordinator ghi PREPARED, transactionId={}, attempt={}/{}, participants={}",
-                transactionId, attempt, maxAttempts, participants);
-
         List<OrderAllocation> preparedAllocations = new ArrayList<>();
 
+        saveTransactionLog(localSiteCode, transactionId, TransactionStatus.PREPARED, participants);
+        log.info("2PC: coordinator ghi PREPARED, transactionId={}, participants={}", transactionId, participants);
+
         try {
-            // Phase 1: vừa khóa inventory vừa reserve thật. Allocation chỉ được tạo sau khi PREPARE thành công.
             prepareAndAllocateStock(transactionId, items, localSiteCode, preparedAllocations,
                     request.getSimulateVoteNoSite());
             participants = toParticipants(preparedAllocations);
 
-            // Order giữ PENDING cho tới khi mọi participant áp dụng Global COMMIT thành công.
             Order order = buildOrder(orderId, customer, OrderStatus.PENDING);
             List<OrderDetail> details = buildOrderDetails(orderId, order, preparedAllocations, productsById);
             createOrder(localSiteCode, order, details);
         } catch (RuntimeException ex) {
-            String preparedParticipants = preparedAllocations.isEmpty() ? participants : toParticipants(preparedAllocations);
+            String preparedParticipants = preparedAllocations.isEmpty()
+                    ? participants
+                    : toParticipants(preparedAllocations);
             saveTransactionLog(localSiteCode, transactionId, TransactionStatus.ABORTED, preparedParticipants);
             abortParticipants(transactionId, preparedAllocations);
+
             if (ex instanceof StockAllocationException stockAllocationException) {
                 throw stockAllocationException;
             }
+
             AppException abortException = toAbortException(transactionId, preparedAllocations, ex);
-            log.error("2PC: coordinator quyết định ABORT, transactionId={}, attempt={}/{}, lý do={}",
-                    transactionId, attempt, maxAttempts, abortException.getMessage(), ex);
-            if (abortException.getErrorCode() == ErrorCode.INSUFFICIENT_STOCK) {
-                if (GLOBAL_STOCK_NOT_ENOUGH_MESSAGE.equals(abortException.getMessage())) {
-                    throw new StockAllocationException(safeMessage(abortException));
-                }
-                throw new StockChangedDuringPrepareException(abortException);
-            }
+            log.error("2PC: coordinator quyết định ABORT, transactionId={}, lý do={}",
+                    transactionId, abortException.getMessage(), ex);
             throw abortException;
         }
 
@@ -203,7 +169,6 @@ public class OrderService {
         log.info("2PC: coordinator quyết định COMMIT, transactionId={}", transactionId);
 
         try {
-            // Phase 2: sau Global COMMIT không được ABORT nữa; lỗi ở đây cần retry commit/recovery.
             commitParticipants(transactionId, preparedAllocations);
         } catch (RuntimeException ex) {
             throw new AppException(ErrorCode.SITE_CONNECTION_ERROR,
@@ -215,14 +180,6 @@ public class OrderService {
 
         return toResponse(orderId, transactionId, localSiteCode, OrderStatus.PENDING,
                 TransactionStatus.COMMITTED, preparedAllocations);
-    }
-
-    private boolean shouldRetryWithReallocation(
-            DistributedOrderRequest request,
-            int attempt,
-            int maxAttempts) {
-        return request.getSimulateVoteNoSite() == null
-                && attempt < maxAttempts;
     }
 
     private Order buildOrder(Long orderId, CustomerIdentity customer, OrderStatus status) {
@@ -263,7 +220,6 @@ public class OrderService {
         }
 
         List<DistributedOrderItemRequest> requestItems = request.getItems();
-
         if (requestItems == null || requestItems.isEmpty()) {
             throw new AppException(ErrorCode.INVALID_KEY, "Đơn hàng phải có ít nhất một dòng sản phẩm");
         }
@@ -308,18 +264,10 @@ public class OrderService {
             SiteCode localSiteCode,
             List<OrderAllocation> preparedAllocations,
             SiteCode simulateVoteNoSite) {
-        List<SiteCode> siteOrder = new ArrayList<>();
-        siteOrder.add(localSiteCode);
-        for (SiteCode siteCode : SiteCode.values()) {
-            if (siteCode != localSiteCode) {
-                siteOrder.add(siteCode);
-            }
-        }
-
+        List<SiteCode> siteOrder = participantSiteOrder(localSiteCode);
         int remaining = requestedQuantity;
         List<SiteCode> unavailableSites = new ArrayList<>();
 
-        // Ưu tiên kho ở site local. Mỗi allocation chỉ được tạo sau khi participant đã lock và reserve thật.
         for (SiteCode siteCode : siteOrder) {
             if (remaining == 0) {
                 break;
@@ -332,7 +280,7 @@ public class OrderService {
                         .toList();
             } catch (RuntimeException ex) {
                 unavailableSites.add(siteCode);
-                log.warn("Bỏ qua site {} khi phân bổ đơn hàng vì site không hoạt động hoặc không truy vấn được. productId={}, lý do={}",
+                log.warn("Bỏ qua site {} khi chuẩn bị đơn hàng vì site không hoạt động hoặc không truy vấn được. productId={}, lý do={}",
                         siteCode, productId, safeMessage(ex));
                 continue;
             }
@@ -350,10 +298,10 @@ public class OrderService {
                 if (siteCode == simulateVoteNoSite) {
                     String message = "Mô phỏng Vote NO tại site " + siteCode
                             + " trong pha PREPARE của 2PC: transactionId=" + transactionId
-                            + ", sản phẩm id=" + productId
-                            + ", kho id=" + inventoryId.getWarehouseId()
-                            + ", số lượng còn cần giữ=" + remaining
-                            + ". Coordinator sẽ ghi ABORT và hoàn tác các participant đã PREPARED.";
+                            + ", productId=" + productId
+                            + ", warehouseId=" + inventoryId.getWarehouseId()
+                            + ", remainingQuantity=" + remaining
+                            + ". Coordinator sẽ ABORT giao dịch.";
                     voteNo(transactionId, new OrderAllocation(siteCode, inventoryId.getWarehouseId(), productId, remaining),
                             inventoryId, message);
                     throw new AppException(ErrorCode.SITE_CONNECTION_ERROR, message);
@@ -374,23 +322,40 @@ public class OrderService {
         }
 
         if (remaining > 0) {
-            int availableQuantity = requestedQuantity - remaining;
-            if (!unavailableSites.isEmpty()) {
-                String userMessage = "Không đủ tồn kho tại các site đang khả dụng để đáp ứng đơn hàng. "
-                        + "Một số chi nhánh đang không hoạt động: "
-                        + unavailableSites
-                        + ". Vui lòng thử lại sau hoặc giảm số lượng đặt hàng.";
-                throw new StockAllocationException(
-                        "Không đủ tồn kho khả dụng để tạo đơn hàng: sản phẩm id=" + productId
-                                + ", số lượng cần=" + requestedQuantity
-                                + ", số lượng có thể phân bổ=" + availableQuantity
-                                + ", còn thiếu=" + remaining
-                                + ", các site không khả dụng khi phân bổ=" + unavailableSites
-                                + ". Giao dịch 2PC chưa được tạo nên không có participant cần ABORT.",
-                        userMessage);
-            }
-            throw new AppException(ErrorCode.INSUFFICIENT_STOCK, GLOBAL_STOCK_NOT_ENOUGH_MESSAGE);
+            handleInsufficientPreparedStock(productId, requestedQuantity, remaining, unavailableSites);
         }
+    }
+
+    private List<SiteCode> participantSiteOrder(SiteCode localSiteCode) {
+        List<SiteCode> siteOrder = new ArrayList<>();
+        siteOrder.add(localSiteCode);
+        for (SiteCode siteCode : SiteCode.values()) {
+            if (siteCode != localSiteCode) {
+                siteOrder.add(siteCode);
+            }
+        }
+        return siteOrder;
+    }
+
+    private void handleInsufficientPreparedStock(
+            Integer productId,
+            Integer requestedQuantity,
+            Integer remaining,
+            List<SiteCode> unavailableSites) {
+        if (!unavailableSites.isEmpty()) {
+            int preparedQuantity = requestedQuantity - remaining;
+            String userMessage = "Không đủ tồn kho tại các site đang khả dụng để đáp ứng đơn hàng. "
+                    + "Một số chi nhánh đang không hoạt động: " + unavailableSites
+                    + ". Vui lòng thử lại sau hoặc giảm số lượng đặt hàng.";
+            throw new StockAllocationException(
+                    "Không đủ tồn kho khả dụng để tạo đơn hàng: productId=" + productId
+                            + ", requestedQuantity=" + requestedQuantity
+                            + ", preparedQuantity=" + preparedQuantity
+                            + ", remainingQuantity=" + remaining
+                            + ", unavailableSites=" + unavailableSites + ".",
+                    userMessage);
+        }
+        throw new StockAllocationException(GLOBAL_STOCK_NOT_ENOUGH_MESSAGE);
     }
 
     private int tryPrepareReservation(
@@ -543,14 +508,6 @@ public class OrderService {
         }
     }
 
-    private void updateOrderStatus(SiteCode siteCode, Long orderId, OrderStatus status) {
-        switch (siteCode) {
-            case DN -> orderPersistenceService.updateOrderStatusAtDanang(orderId, status);
-            case HCM -> orderPersistenceService.updateOrderStatusAtHcm(orderId, status);
-            default -> orderPersistenceService.updateOrderStatusAtHanoi(orderId, status);
-        }
-    }
-
     private OrderSite findOrderSite(Long id) {
         if (id == null) {
             throw new AppException(ErrorCode.INVALID_KEY, "orderId không hợp lệ");
@@ -596,12 +553,12 @@ public class OrderService {
 
     private SiteCode resolveSiteCode(String siteCode) {
         if (siteCode == null || siteCode.isBlank()) {
-            throw new AppException(ErrorCode.INVALID_KEY, "siteCode khong hop le, chi nhan HN, DN, HCM");
+            throw new AppException(ErrorCode.INVALID_KEY, "siteCode không hợp lệ, chỉ nhận HN, DN, HCM");
         }
         try {
             return SiteCode.valueOf(siteCode.trim().toUpperCase());
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.INVALID_KEY, "siteCode khong hop le, chi nhan HN, DN, HCM");
+            throw new AppException(ErrorCode.INVALID_KEY, "siteCode không hợp lệ, chỉ nhận HN, DN, HCM");
         }
     }
 
@@ -620,7 +577,8 @@ public class OrderService {
     private OrderResponse toOrderResponse(Order order, SiteCode siteCode, boolean includeDetails) {
         List<OrderDetail> details = detailsByOrder(order.getId(), siteCode);
         BigDecimal totalAmount = details.stream()
-                .map(detail -> safe(detail.getPrice()).multiply(BigDecimal.valueOf(detail.getQuantity() == null ? 0 : detail.getQuantity())))
+                .map(detail -> safe(detail.getPrice())
+                        .multiply(BigDecimal.valueOf(detail.getQuantity() == null ? 0 : detail.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return OrderResponse.builder()
@@ -760,12 +718,6 @@ public class OrderService {
 
         String userMessage() {
             return userMessage;
-        }
-    }
-
-    private static class StockChangedDuringPrepareException extends RuntimeException {
-        StockChangedDuringPrepareException(Throwable cause) {
-            super(cause.getMessage(), cause);
         }
     }
 }

@@ -1,0 +1,7 @@
+$kind: http-request
+name: get order by id
+url: "{{baseUrl}}/orders/{{orderId}}"
+method: GET
+headers:
+  User-Email: ana@gmail.com
+order: 4000

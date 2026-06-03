@@ -1,0 +1,7 @@
+$kind: http-request
+name: get categories
+url: "{{baseUrl}}/categories"
+method: GET
+headers:
+  User-Email: bt@gmail.com
+order: 5001

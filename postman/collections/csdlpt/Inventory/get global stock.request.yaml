@@ -1,0 +1,7 @@
+$kind: http-request
+name: get global stock
+url: "{{baseUrl}}/inventories/{{productId}}/global"
+method: GET
+headers:
+  User-Email: bt@gmail.com
+order: 3333787842303196

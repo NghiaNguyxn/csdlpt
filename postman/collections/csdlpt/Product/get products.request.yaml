@@ -1,0 +1,7 @@
+$kind: http-request
+name: get products
+method: GET
+url: "{{baseUrl}}/products"
+headers:
+  User-Email: bt@gmail.com
+order: 2854167642929493

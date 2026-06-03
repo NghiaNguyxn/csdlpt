@@ -1,0 +1,10 @@
+$kind: http-request
+name: get order by site
+url: "{{baseUrl}}/orders/site/HN?status=PENDING&customerId="
+method: GET
+headers:
+  User-Email: ana@gmail.com
+queryParams:
+  status: PENDING
+  customerId: ""
+order: 3000

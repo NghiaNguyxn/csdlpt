@@ -1,0 +1,7 @@
+$kind: http-request
+name: delete category
+url: "{{baseUrl}}/categories/{{categoryId}}"
+method: DELETE
+headers:
+  User-Email: bt@gmail.com
+order: 5004

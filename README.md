@@ -6,7 +6,7 @@
 - `DN`: Đà Nẵng
 - `HCM`: TP.HCM
 
-Ngoài 3 site phân tán, project có thêm một database `CENTRAL` dùng cho benchmark so sánh truy vấn tập trung và truy vấn phân tán.
+Ngoài 3 site phân tán, project có thêm database `CENTRAL` dùng cho benchmark so sánh truy vấn tập trung và truy vấn phân tán.
 
 ## Chức năng chính
 
@@ -46,6 +46,7 @@ Cần cài:
 - JDK 21
 - Docker Desktop hoặc Docker Engine
 - Maven, hoặc dùng Maven wrapper `mvnw.cmd`/`./mvnw`
+- Postman nếu muốn test bằng collection trong thư mục `postman/`
 
 Kiểm tra nhanh:
 
@@ -129,6 +130,39 @@ User-Email: bt@gmail.com
 ```
 
 Header này được dùng để xác định site chính của khách hàng và set `SiteContextHolder`.
+
+## Test bằng Postman
+
+Các API demo nằm trong thư mục:
+
+```text
+postman/
+```
+
+Cách dùng:
+
+1. Mở Postman.
+2. Import collection/folder trong `postman/collections/csdlpt`.
+3. Tạo hoặc chọn environment có biến:
+
+```text
+baseUrl=http://localhost:8080/api
+productId=1
+```
+
+4. Với các API cần xác định site người dùng, thêm header:
+
+```http
+User-Email: bt@gmail.com
+```
+
+Một số email seed thường dùng để demo:
+
+```text
+ana@gmail.com
+hn04@example.com
+bt@gmail.com
+```
 
 ## API demo nhanh
 
@@ -222,33 +256,146 @@ GET /api/orders/site/DN?customerId=2&status=COMPLETED
 GET /api/benchmarks/global-stock?productId=1&iterations=100&warmup=10
 ```
 
-## Test đồng thời bằng k6
+## Test đồng thời bằng PowerShell
 
-Script k6 cho đặt hàng liên site đồng thời nằm ở:
+Có thể mô phỏng 2 request đặt hàng liên site chạy cùng lúc bằng `Start-Job` trong PowerShell.
+Ví dụ dưới đây gửi 2 đơn hàng đồng thời cho `productId = 1`, mỗi đơn đặt `quantity = 40`.
+Kết quả được in ra JSON, bao gồm cả response thành công và lỗi nghiệp vụ do backend trả về.
 
-```text
-load-tests/k6/multi-site-order.js
+```powershell
+$req1 = {
+  function Invoke-OrderRequest {
+    param (
+      [string] $Name,
+      [string] $Email,
+      [long] $CustomerId
+    )
+
+    try {
+      $response = Invoke-RestMethod `
+        -Uri "http://localhost:8080/api/orders/distributed" `
+        -Method Post `
+        -Headers @{ "User-Email" = $Email } `
+        -ContentType "application/json" `
+        -Body "{
+          `"customerId`": $CustomerId,
+          `"items`": [
+            { `"productId`": 1, `"quantity`": 40 }
+          ]
+        }"
+
+      [PSCustomObject]@{
+        request = $Name
+        httpError = $false
+        response = $response
+      }
+    } catch {
+      $body = $null
+
+      if ($_.Exception.Response -ne $null) {
+        $stream = $_.Exception.Response.GetResponseStream()
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+        $body = $reader.ReadToEnd()
+        $reader.Close()
+      }
+
+      if ([string]::IsNullOrWhiteSpace($body)) {
+        $body = $_.Exception.Message
+      }
+
+      try {
+        $parsed = $body | ConvertFrom-Json
+      } catch {
+        $parsed = $body
+      }
+
+      [PSCustomObject]@{
+        request = $Name
+        httpError = $true
+        response = $parsed
+      }
+    }
+  }
+
+  Invoke-OrderRequest `
+    -Name "request-1-ana" `
+    -Email "ana@gmail.com" `
+    -CustomerId 1
+}
+
+$req2 = {
+  function Invoke-OrderRequest {
+    param (
+      [string] $Name,
+      [string] $Email,
+      [long] $CustomerId
+    )
+
+    try {
+      $response = Invoke-RestMethod `
+        -Uri "http://localhost:8080/api/orders/distributed" `
+        -Method Post `
+        -Headers @{ "User-Email" = $Email } `
+        -ContentType "application/json" `
+        -Body "{
+          `"customerId`": $CustomerId,
+          `"items`": [
+            { `"productId`": 1, `"quantity`": 40 }
+          ]
+        }"
+
+      [PSCustomObject]@{
+        request = $Name
+        httpError = $false
+        response = $response
+      }
+    } catch {
+      $body = $null
+
+      if ($_.Exception.Response -ne $null) {
+        $stream = $_.Exception.Response.GetResponseStream()
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+        $body = $reader.ReadToEnd()
+        $reader.Close()
+      }
+
+      if ([string]::IsNullOrWhiteSpace($body)) {
+        $body = $_.Exception.Message
+      }
+
+      try {
+        $parsed = $body | ConvertFrom-Json
+      } catch {
+        $parsed = $body
+      }
+
+      [PSCustomObject]@{
+        request = $Name
+        httpError = $true
+        response = $parsed
+      }
+    }
+  }
+
+  Invoke-OrderRequest `
+    -Name "request-2-hn04" `
+    -Email "hn04@example.com" `
+    -CustomerId 4
+}
+
+$j1 = Start-Job $req1
+$j2 = Start-Job $req2
+
+Wait-Job $j1, $j2 | Out-Null
+
+$results = Receive-Job $j1, $j2
+
+Remove-Job $j1, $j2
+
+$results | ConvertTo-Json -Depth 20
 ```
 
-Chạy mặc định 2 virtual users, 2 request:
-
-```bash
-k6 run load-tests/k6/multi-site-order.js
-```
-
-Tùy chỉnh số lượng request và sản phẩm:
-
-```bash
-k6 run ^
-  -e BASE_URL=http://localhost:8080 ^
-  -e VUS=2 ^
-  -e ITERATIONS=2 ^
-  -e PRODUCT_ID=1 ^
-  -e QUANTITY=40 ^
-  load-tests/k6/multi-site-order.js
-```
-
-Nếu backend trả lỗi nghiệp vụ như không đủ tồn kho, script sẽ in JSON gồm `httpStatus`, `code`, `message` để dễ quan sát kết quả concurrency.
+Nên reset tồn kho của sản phẩm demo trước khi chạy lại nhiều lần, để kết quả dễ quan sát. Sau khi chạy, kiểm tra `inventory`, `transaction_log` và `transaction_participant_log` để chứng minh hệ thống không ghi tồn kho âm và các participant đã đi qua trạng thái `PREPARED`/`COMMITTED` hoặc `ABORTED`.
 
 ## Giao thức 2PC mô phỏng
 
@@ -256,29 +403,37 @@ Project không dùng XA/JTA production 2PC. Đây là mô phỏng học thuật 
 
 Luồng chính:
 
-1. Coordinator xác định các participant cần xuất hàng.
-2. Coordinator ghi `transaction_log = PREPARED`.
-3. Participant thực hiện PREPARE:
-   - khóa dòng inventory bằng pessimistic lock;
-   - chuyển `quantity` sang `reserved_quantity`;
-   - ghi `transaction_participant_log = PREPARED`.
-4. Nếu tất cả participant Vote YES:
+1. Coordinator tạo `transactionId` và ghi nhận giao dịch bắt đầu pha prepare trong `transaction_log`.
+2. Coordinator duyệt các site/kho theo thứ tự ưu tiên, site local trước.
+3. Với từng warehouse, coordinator gọi PREPARE tới participant.
+4. Participant thực hiện PREPARE bằng native SQL atomic:
+   - khóa đúng dòng `inventory` bằng `FOR UPDATE`;
+   - tính số lượng có thể giữ bằng `LEAST(quantity, remainingQuantity)`;
+   - chuyển hàng từ `quantity` sang `reserved_quantity`;
+   - ghi `transaction_participant_log = PREPARED`;
+   - trả về số lượng thực sự giữ được.
+5. Coordinator chỉ tạo allocation sau khi participant reserve hàng thành công.
+6. Nếu reserve đủ hàng toàn đơn:
+   - hệ thống tạo `orders` và `order_detail` tại site điều phối;
    - coordinator ghi global `COMMITTED`;
+   - coordinator gọi COMMIT tới các participant đã `PREPARED`;
    - participant giảm `reserved_quantity`;
-   - đơn hàng được lưu với trạng thái `PENDING`.
-5. Nếu có Vote NO hoặc lỗi trước global commit:
+   - participant log chuyển từ `PREPARED` sang `COMMITTED`.
+7. Nếu không reserve đủ hàng, có Vote NO hoặc lỗi trước global commit:
    - coordinator ghi global `ABORTED`;
-   - participant đã PREPARED trả `reserved_quantity` về `quantity`.
+   - các participant đã `PREPARED` trả `reserved_quantity` về `quantity`;
+   - participant log chuyển từ `PREPARED` sang `ABORTED`.
 
 `reserved_quantity` được dùng để biểu diễn trạng thái prepared bền vững, thay cho việc giữ database lock xuyên suốt nhiều pha như 2PC chuẩn trong DBMS.
 
 ## Xử lý đồng thời
 
 - Các thao tác ghi tồn kho dùng transaction manager theo đúng site.
-- Repository inventory dùng pessimistic write lock, tương đương `SELECT ... FOR UPDATE`.
-- Khi đặt hàng đồng thời, hệ thống khóa dòng tồn kho trước khi chuyển sang trạng thái reserved.
-- Nếu tồn kho thay đổi giữa bước allocation và prepare, hệ thống có thể phân bổ lại hoặc trả lỗi tồn kho đã thay đổi.
+- PREPARE của đặt hàng liên site dùng native SQL atomic trên PostgreSQL.
+- Allocation chỉ được tạo sau khi participant đã reserve hàng thành công.
+- Nếu một request khác đã lấy hết hàng ở một warehouse, request sau sẽ reserve được `0` và tự thử warehouse/site tiếp theo.
 - Hệ thống đảm bảo không ghi `quantity` âm.
+- Sau global `COMMITTED`, nếu participant commit lỗi tạm thời, coordinator retry COMMIT participant thay vì ABORT.
 
 ## Khi một site bị down
 

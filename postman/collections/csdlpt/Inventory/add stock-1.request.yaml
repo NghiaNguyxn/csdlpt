@@ -1,0 +1,16 @@
+$kind: http-request
+name: add stock
+url: "{{baseUrl}}/inventories/add"
+method: POST
+headers:
+  Content-Type: application/json
+  User-Email: bt@gmail.com
+body:
+  type: json
+  content: |-
+    {
+      "productId": 1,
+      "warehouseId": 1,
+      "quantity": 10
+    }
+order: 3423834180011028

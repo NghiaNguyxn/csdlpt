@@ -1,0 +1,9 @@
+$kind: http-request
+name: get stock by site
+url: "{{baseUrl}}/inventories/{{productId}}/local?siteCode=HN"
+method: GET
+headers:
+  User-Email: bt@gmail.com
+queryParams:
+  siteCode: HN
+order: 1778521446951
